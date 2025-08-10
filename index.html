@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Collaborative Presentation Timer</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+        }
+        .timer-display {
+            transition: background-color 0.5s ease-in-out;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 dark:bg-gray-900 text-gray-900 dark:text-gray-100 flex items-center justify-center min-h-screen">
+
+    <div class="w-full max-w-4xl mx-auto p-4 md:p-8 space-y-8">
+        <div class="text-center">
+            <h1 class="text-3xl md:text-4xl font-bold">Collaborative Timer</h1>
+            <p class="text-gray-600 dark:text-gray-400 mt-2">Manage your presentation speakers in real-time.</p>
+             <div id="session-info" class="mt-4 text-sm text-gray-500">
+                <p>Your User ID: <span id="user-id-display" class="font-mono bg-gray-200 dark:bg-gray-700 p-1 rounded"></span></p>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-8">
+            <!-- Left Column: Add & Queue -->
+            <div class="lg:col-span-1 bg-white dark:bg-gray-800 p-6 rounded-xl shadow-lg space-y-6">
+                <h2 class="text-2xl font-semibold border-b border-gray-200 dark:border-gray-700 pb-3">Presenter Queue</h2>
+                
+                <!-- Add Presenter Form -->
+                <div class="space-y-4">
+                    <div>
+                        <label for="presenter-name" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Presenter Name</label>
+                        <input type="text" id="presenter-name" class="mt-1 block w-full bg-gray-100 dark:bg-gray-700 border-gray-300 dark:border-gray-600 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm p-2" placeholder="e.g., Jane Doe">
+                    </div>
+                    <div>
+                        <label for="presenter-time" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Time (minutes)</label>
+                        <input type="number" id="presenter-time" class="mt-1 block w-full bg-gray-100 dark:bg-gray-700 border-gray-300 dark:border-gray-600 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm p-2" placeholder="e.g., 10" min="1">
+                    </div>
+                    <button id="add-presenter" class="w-full bg-indigo-600 text-white font-semibold py-2 px-4 rounded-lg shadow-md hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 dark:focus:ring-offset-gray-900 transition-colors">
+                        Add to Queue
+                    </button>
+                    <p id="error-message" class="text-red-500 text-sm text-center h-5 transition-opacity duration-300 ease-in-out opacity-0"></p>
+                </div>
+
+                <!-- Presenter List -->
+                <div id="presenter-queue" class="space-y-3 max-h-60 overflow-y-auto">
+                    <!-- Presenter items will be injected here -->
+                </div>
+            </div>
+
+            <!-- Right Column: Timer -->
+            <div class="lg:col-span-2 bg-white dark:bg-gray-800 p-6 rounded-xl shadow-lg flex flex-col items-center justify-center space-y-6">
+                <h3 id="current-presenter-name" class="text-2xl md:text-3xl font-bold text-indigo-600 dark:text-indigo-400">No Presenter</h3>
+                <div id="timer-display" class="timer-display w-full h-48 md:h-64 flex items-center justify-center rounded-2xl bg-green-500">
+                    <span id="time" class="text-6xl md:text-8xl font-bold text-white tracking-widest font-mono">00:00</span>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 w-full">
+                    <button id="start-pause" class="bg-blue-500 text-white font-semibold py-3 px-6 rounded-lg shadow-md hover:bg-blue-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 dark:focus:ring-offset-gray-900 transition-colors">Start</button>
+                    <button id="next-presenter" class="bg-gray-700 text-white font-semibold py-3 px-6 rounded-lg shadow-md hover:bg-gray-800 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-gray-700 dark:bg-gray-600 dark:hover:bg-gray-500 dark:focus:ring-offset-gray-900 transition-colors">Next</button>
+                    <button id="reset-timer" class="bg-red-500 text-white font-semibold py-3 px-6 rounded-lg shadow-md hover:bg-red-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500 dark:focus:ring-offset-gray-900 transition-colors">Reset</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, onSnapshot, updateDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // --- DOM Elements ---
+        const presenterNameInput = document.getElementById('presenter-name');
+        const presenterTimeInput = document.getElementById('presenter-time');
+        const addPresenterBtn = document.getElementById('add-presenter');
+        const presenterQueueDiv = document.getElementById('presenter-queue');
+        const currentPresenterNameEl = document.getElementById('current-presenter-name');
+        const timerDisplay = document.getElementById('timer-display');
+        const timeEl = document.getElementById('time');
+        const startPauseBtn = document.getElementById('start-pause');
+        const nextPresenterBtn = document.getElementById('next-presenter');
+        const resetTimerBtn = document.getElementById('reset-timer');
+        const userIdDisplay = document.getElementById('user-id-display');
+        const errorMessageEl = document.getElementById('error-message');
+
+        // --- Firebase Setup ---
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'collaborative-timer-app';
+        let db, auth, userId, timerInterval;
+        // Initialize with a default structure to prevent "not iterable" errors on first load
+        let localState = {
+            presenters: [],
+            currentIndex: -1,
+            remainingTime: 0,
+            isRunning: false,
+            hostId: null
+        };
+
+        async function initializeFirebase() {
+            try {
+                const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+                const app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+                auth = getAuth(app);
+                
+                onAuthStateChanged(auth, async (user) => {
+                    if (user) {
+                        userId = user.uid;
+                        userIdDisplay.textContent = userId;
+                        setupFirestoreListener();
+                    } else {
+                        // Handle sign-out or no user
+                        userIdDisplay.textContent = 'Not authenticated';
+                    }
+                });
+
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    await signInWithCustomToken(auth, __initial_auth_token);
+                } else {
+                    await signInAnonymously(auth);
+                }
+            } catch (error) {
+                console.error("Firebase initialization failed:", error);
+                document.body.innerHTML = `<div class="text-red-500 text-center p-8">Error initializing the application. Please check the console.</div>`;
+            }
+        }
+        
+        // --- Firestore Listener ---
+        function setupFirestoreListener() {
+            // Path must have an even number of segments: collection/document/collection/document...
+            const timerDocRef = doc(db, 'artifacts', appId, 'public', 'data', 'timerState', 'state');
+            onSnapshot(timerDocRef, (doc) => {
+                if (doc.exists()) {
+                    const state = doc.data();
+                    localState = state; // Update local state
+                    renderUI(state);
+                    manageTimerInterval(state);
+                } else {
+                    // Initialize document if it doesn't exist
+                    const initialState = {
+                        presenters: [],
+                        currentIndex: -1,
+                        remainingTime: 0,
+                        isRunning: false,
+                        hostId: null, // To manage which client runs the timer
+                    };
+                    setDoc(timerDocRef, initialState);
+                }
+            });
+        }
+        
+        // --- State Management and UI Rendering ---
+        function renderUI(state) {
+            const { presenters, currentIndex, remainingTime, isRunning } = state;
+            
+            // Render Presenter Queue
+            presenterQueueDiv.innerHTML = '';
+            if (presenters.length > 0) {
+                 presenters.forEach((p, index) => {
+                    const presenterEl = document.createElement('div');
+                    presenterEl.className = `p-3 rounded-lg flex justify-between items-center ${index === currentIndex ? 'bg-indigo-100 dark:bg-indigo-900' : 'bg-gray-100 dark:bg-gray-700'}`;
+                    presenterEl.innerHTML = `
+                        <div>
+                            <span class="font-semibold">${p.name}</span>
+                            <span class="text-sm text-gray-500 dark:text-gray-400">(${p.time / 60} min)</span>
+                        </div>
+                        <button data-index="${index}" class="remove-presenter text-red-500 hover:text-red-700 text-xs font-bold">REMOVE</button>
+                    `;
+                    presenterQueueDiv.appendChild(presenterEl);
+                });
+            } else {
+                presenterQueueDiv.innerHTML = '<p class="text-center text-gray-500 dark:text-gray-400 text-sm">No presenters in queue.</p>';
+            }
+            
+
+            // Render Timer
+            const currentPresenter = presenters[currentIndex];
+            if (currentPresenter) {
+                currentPresenterNameEl.textContent = currentPresenter.name;
+                updateTimerDisplay(remainingTime, currentPresenter.time);
+            } else {
+                currentPresenterNameEl.textContent = "Queue is empty";
+                updateTimerDisplay(0, 1);
+            }
+            
+            // Update Controls
+            startPauseBtn.textContent = isRunning ? 'Pause' : 'Start';
+            startPauseBtn.disabled = !currentPresenter;
+            nextPresenterBtn.disabled = currentIndex >= presenters.length - 1;
+            resetTimerBtn.disabled = !currentPresenter;
+        }
+        
+        function updateTimerDisplay(remaining, total) {
+            const minutes = Math.floor(remaining / 60).toString().padStart(2, '0');
+            const seconds = (remaining % 60).toString().padStart(2, '0');
+            timeEl.textContent = `${minutes}:${seconds}`;
+
+            const percentage = total > 0 ? (remaining / total) * 100 : 0;
+            
+            timerDisplay.classList.remove('bg-green-500', 'bg-yellow-500', 'bg-red-500', 'bg-gray-500');
+
+            if (total === 0 || localState.currentIndex < 0 || !localState.presenters[localState.currentIndex]) {
+                timerDisplay.classList.add('bg-gray-500');
+            } else if (percentage > 50) {
+                timerDisplay.classList.add('bg-green-500');
+            } else if (percentage >= 20) {
+                timerDisplay.classList.add('bg-yellow-500');
+            } else {
+                timerDisplay.classList.add('bg-red-500');
+            }
+        }
+        
+        // --- Timer Logic ---
+        function manageTimerInterval(state) {
+            // Only the "host" client should run the interval that writes to Firestore
+            if (state.isRunning && state.hostId === userId && !timerInterval) {
+                timerInterval = setInterval(async () => {
+                    // It's safer to re-read localState in case snapshot updated it
+                    const currentState = localState; 
+                    if (currentState.isRunning && currentState.remainingTime > 0) {
+                        const newTime = currentState.remainingTime - 1;
+                        
+                        const updates = { remainingTime: newTime };
+                        
+                        if (newTime === 0) {
+                            playChime();
+                            updates.isRunning = false;
+                            updates.hostId = null; // Release host
+                        }
+                        await updateFirestore(updates);
+                    } else {
+                         // Stop timer if it reached 0 or was stopped externally
+                         clearInterval(timerInterval);
+                         timerInterval = null;
+                         if(currentState.isRunning){
+                            await updateFirestore({ isRunning: false, hostId: null });
+                         }
+                    }
+                }, 1000);
+            } else if ((!state.isRunning || state.hostId !== userId) && timerInterval) {
+                // Clear interval if this client is no longer the host or if timer is paused
+                clearInterval(timerInterval);
+                timerInterval = null;
+            }
+        }
+
+        // --- Event Handlers ---
+        addPresenterBtn.addEventListener('click', async () => {
+            const name = presenterNameInput.value.trim();
+            const timeInMinutes = parseInt(presenterTimeInput.value, 10);
+
+            if (!name || isNaN(timeInMinutes) || timeInMinutes <= 0) {
+                showError("Please enter a valid name and time.");
+                return;
+            }
+
+            const newPresenter = {
+                name: name,
+                time: timeInMinutes * 60 // store time in seconds
+            };
+            
+            const newPresenters = [...localState.presenters, newPresenter];
+            const updates = { presenters: newPresenters };
+            
+            // If this is the first presenter, make them the current one.
+            if (localState.currentIndex === -1) {
+                updates.currentIndex = 0;
+                updates.remainingTime = newPresenter.time;
+            }
+
+            await updateFirestore(updates);
+
+            presenterNameInput.value = '';
+            presenterTimeInput.value = '';
+        });
+        
+        presenterQueueDiv.addEventListener('click', async (e) => {
+             if (e.target.classList.contains('remove-presenter')) {
+                const indexToRemove = parseInt(e.target.dataset.index, 10);
+                const oldState = localState;
+                const newPresenters = oldState.presenters.filter((_, i) => i !== indexToRemove);
+                
+                let newIndex = oldState.currentIndex;
+                let newTime = oldState.remainingTime;
+                let newIsRunning = oldState.isRunning;
+                let newHostId = oldState.hostId;
+
+                if (indexToRemove < oldState.currentIndex) {
+                    newIndex--;
+                } else if (indexToRemove === oldState.currentIndex) {
+                    newIsRunning = false;
+                    newHostId = null; // Stop the timer and release the host
+                    if (newPresenters.length > 0) {
+                        // Move to the next available presenter or stay at the new last one
+                        newIndex = Math.min(indexToRemove, newPresenters.length - 1);
+                        if (newPresenters[newIndex]) {
+                            newTime = newPresenters[newIndex].time;
+                        } else { // Queue is now empty
+                            newIndex = -1;
+                            newTime = 0;
+                        }
+                    } else { // Queue is empty
+                        newIndex = -1;
+                        newTime = 0;
+                    }
+                }
+                await updateFirestore({
+                    presenters: newPresenters,
+                    currentIndex: newIndex,
+                    remainingTime: newTime,
+                    isRunning: newIsRunning,
+                    hostId: newHostId
+                });
+            }
+        });
+
+        startPauseBtn.addEventListener('click', async () => {
+            if (localState.currentIndex < 0) return;
+            // If starting, this client becomes the host.
+            // If pausing, release the host.
+            const newIsRunning = !localState.isRunning;
+            await updateFirestore({ 
+                isRunning: newIsRunning,
+                hostId: newIsRunning ? userId : null
+            });
+        });
+
+        resetTimerBtn.addEventListener('click', async () => {
+            const currentPresenter = localState.presenters[localState.currentIndex];
+            if (currentPresenter) {
+                await updateFirestore({
+                    remainingTime: currentPresenter.time,
+                    isRunning: false,
+                    hostId: null
+                });
+            }
+        });
+
+        nextPresenterBtn.addEventListener('click', async () => {
+            const nextIndex = localState.currentIndex + 1;
+            if (nextIndex < localState.presenters.length) {
+                const nextPresenter = localState.presenters[nextIndex];
+                await updateFirestore({
+                    currentIndex: nextIndex,
+                    remainingTime: nextPresenter.time,
+                    isRunning: false,
+                    hostId: null
+                });
+            }
+        });
+
+        // --- Helper Functions ---
+        async function updateFirestore(updates) {
+            const timerDocRef = doc(db, 'artifacts', appId, 'public', 'data', 'timerState', 'state');
+            await setDoc(timerDocRef, updates, { merge: true });
+        }
+        
+        function showError(message) {
+            errorMessageEl.textContent = message;
+            errorMessageEl.classList.remove('opacity-0');
+            setTimeout(() => {
+                errorMessageEl.classList.add('opacity-0');
+            }, 3000);
+        }
+
+        function playChime() {
+            try {
+                const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                const oscillator = audioContext.createOscillator();
+                const gainNode = audioContext.createGain();
+
+                oscillator.connect(gainNode);
+                gainNode.connect(audioContext.destination);
+
+                oscillator.type = 'sine';
+                oscillator.frequency.setValueAtTime(880, audioContext.currentTime); // A5 note
+                gainNode.gain.setValueAtTime(0.5, audioContext.currentTime);
+                
+                gainNode.gain.exponentialRampToValueAtTime(0.0001, audioContext.currentTime + 1);
+                oscillator.start(audioContext.currentTime);
+                oscillator.stop(audioContext.currentTime + 1);
+            } catch (e) {
+                console.error("Could not play audio cue.", e);
+            }
+        }
+
+        // --- Initial Load ---
+        window.onload = initializeFirebase;
+    </script>
+</body>
+</html>
+
